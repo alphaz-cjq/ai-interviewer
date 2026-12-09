@@ -79,12 +79,19 @@ public class ReportServiceImpl implements ReportService {
 
             //4.构建对话日志（给AI看）
             String conversationLog = questions.stream()
-                    .map(q -> String.format("【第%d题】%s\n候选人回答：%s\n评分：%d分\n评语：%s",
+                    .map(q -> {
+                        String question = q.getQuestionText() == null ? "" : q.getQuestionText();
+                        String shortQuestion = question.length()>80?question.substring(0,80)+"...":question;//问题截取80字
+                        String answer = q.getAnswerText() == null ? "（未回答）" : q.getAnswerText();
+                        String shortAnswer = answer.length() > 150 ? answer.substring(0, 150) + "..." : answer;//答案截取150字
+                        return
+                        String.format("【第%d题】%s\n候选人回答：%s\n评分：%d分\n评语：%s",
                             q.getQuestionNum(),
-                            q.getQuestionText(),
-                            q.getAnswerText() != null ? q.getAnswerText() : "（未回答）",
+                            shortQuestion,
+                            shortAnswer,
                             q.getScore() != null ? q.getScore() : 0,
-                            q.getComment() != null ? q.getComment() : "无"))
+                            q.getComment() != null ? q.getComment() : "无");
+                    })
                     .collect(Collectors.joining("\n\n"));
 
             //5.构建Prompt
@@ -197,9 +204,9 @@ public class ReportServiceImpl implements ReportService {
                         "逻辑思维": 整数（0-10）,
                         "经验匹配度": 整数（0-10）
                     },
-                    "strengths": "候选人的优势总结（150字以内）",
-                    "weaknesses": "候选人的不足与待改进点（150字以内）",
-                    "suggestion": "具体的学习或改进建议（150字以内）"
+                    "strengths": "优势总结（80字以内，直击要点）",
+                    "weaknesses": "不足与待改进点（80字以内）",
+                    "suggestion": "学习或改进建议（80字以内）"
                 }
                 """.formatted(conversationLog, questionCount, totalScore, avgScore);
     }

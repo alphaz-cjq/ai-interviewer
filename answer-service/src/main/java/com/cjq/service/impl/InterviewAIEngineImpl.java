@@ -239,6 +239,7 @@ public class InterviewAIEngineImpl implements InterviewAIEngine {
                    - 列表每一项单独一行，使用 `- ` 或 `1. `
                    - 函数名、字段名用行内 code（反引号）
                 6. 直接输出题目内容，不要输出“题目：”等前缀，不要额外说明
+                7.题目请控制在 50 字以内，聚焦一个具体的技术点，难度适中，考察基础原理和项目实践，不要出偏题怪题
 
                 题目：
                 """.formatted(questionNum, resumeContext, jdContext);
