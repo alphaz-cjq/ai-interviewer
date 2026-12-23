@@ -53,13 +53,4 @@ public interface RAGService {
      * @param resumeId 简历ID
      */
     void deleteResumeByResumeId(Long resumeId);
-
-    /**
-     * 从题库中检索相关题目
-     *
-     * @param skillKeyword 技能关键词，如 "Java多线程"
-     * @param topK         返回前 K 题
-     * @return 相关题目的文本列表
-     */
-    List<String> searchQuestions(String skillKeyword, int topK);
 }

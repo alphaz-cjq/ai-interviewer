@@ -176,11 +176,4 @@ public class RAGServiceImpl implements RAGService {
         vectorStore.delete(ids);
         log.info("✅ {} 删除完成，共删除 {} 条", desc, ids.size());
     }
-
-    @Override
-    public List<String> searchQuestions(String skillKeyword, int topK) {
-        // TODO: 对接题库向量库，按技能关键词搜索相似面试题
-        log.warn("searchQuestions() 尚未实现，返回空列表。keyword={}", skillKeyword);
-        return List.of();
-    }
 }

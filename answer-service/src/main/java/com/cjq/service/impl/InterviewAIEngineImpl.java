@@ -19,10 +19,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
@@ -220,7 +217,7 @@ public class InterviewAIEngineImpl implements InterviewAIEngine {
      */
     private String buildQuestionPrompt(int questionNum, String resumeContext, String jdContext) {
         return """
-                你是一位资深技术面试官，正在为候选人出第 %d 道面试题。
+                你是一位技术面试官，正在为候选人出第 %d 道面试题。
 
                 【候选人简历片段】
                 %s

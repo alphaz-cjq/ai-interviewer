@@ -92,33 +92,6 @@ CREATE TABLE IF NOT EXISTS `interview_question` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='面试题目记录表';
 
 -- ============================================
--- 题库表
--- ============================================
-CREATE TABLE IF NOT EXISTS `question_bank` (
-    `id`            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '题目ID',
-    `job_id`        BIGINT       DEFAULT NULL COMMENT '关联岗位（NULL=通用题）',
-    `question_text` TEXT         NOT NULL COMMENT '题目内容',
-    `question_type` VARCHAR(30)  DEFAULT 'TECHNICAL' COMMENT '题型',
-    `difficulty`    VARCHAR(10)  DEFAULT 'MEDIUM' COMMENT '难度: EASY/MEDIUM/HARD',
-    `skill_tag`     VARCHAR(100) DEFAULT NULL COMMENT '技能标签',
-    `ref_answer`    TEXT         DEFAULT NULL COMMENT '参考答案',
-    PRIMARY KEY (`id`),
-    INDEX `idx_skill_tag` (`skill_tag`),
-    INDEX `idx_job_id` (`job_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='题库表';
-
--- ============================================
--- 技能标签表
--- ============================================
-CREATE TABLE IF NOT EXISTS `skill_tag` (
-    `id`        BIGINT       NOT NULL AUTO_INCREMENT COMMENT '标签ID',
-    `tag_name`  VARCHAR(100) NOT NULL COMMENT '标签名',
-    `category`  VARCHAR(50)  DEFAULT NULL COMMENT '分类: BACKEND/FRONTEND/DATABASE/DEVOPS/SOFT_SKILL',
-    PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_tag_name` (`tag_name`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='技能标签表';
-
--- ============================================
 -- 面试报告表
 -- ============================================
 CREATE TABLE IF NOT EXISTS `interview_report` (
@@ -146,28 +119,3 @@ VALUES (
     '1. 计算机相关专业本科及以上学历\n2. 熟悉Java编程语言，了解JVM原理\n3. 掌握Spring Boot、MyBatis等主流框架\n4. 熟悉MySQL、Redis等数据库\n5. 有项目经验者优先',
     'Java,Spring Boot,MySQL,Redis,数据结构,JVM'
 );
-
--- 插入几个技能标签
-INSERT INTO `skill_tag` (`tag_name`, `category`) VALUES
-('Java基础', 'BACKEND'),
-('Spring Boot', 'BACKEND'),
-('MySQL', 'DATABASE'),
-('Redis', 'DATABASE'),
-('JVM', 'BACKEND'),
-('数据结构', 'BACKEND'),
-('计算机网络', 'BACKEND'),
-('操作系统', 'BACKEND'),
-('系统设计', 'BACKEND'),
-('沟通表达', 'SOFT_SKILL');
-
--- 插入几道示例题目
-INSERT INTO `question_bank` (`question_text`, `question_type`, `difficulty`, `skill_tag`, `ref_answer`)
-VALUES
-('请解释Java中HashMap的底层实现原理', 'TECHNICAL', 'MEDIUM', 'Java基础',
- 'HashMap基于数组+链表+红黑树实现。通过key的hashCode计算数组下标，...'),
-('Spring Boot的自动配置原理是什么？', 'TECHNICAL', 'MEDIUM', 'Spring Boot',
- '@SpringBootApplication包含@EnableAutoConfiguration，它会...'),
-('请设计一个秒杀系统的架构', 'TECHNICAL', 'HARD', '系统设计',
- '需要考虑：前端限流、CDN、Nginx负载均衡、Redis预减库存、消息队列异步下单、...'),
-('请介绍一下你做过的最有挑战性的项目', 'BEHAVIORAL', 'EASY', '沟通表达',
- 'STAR法则回答：情境(Situation)、任务(Task)、行动(Action)、结果(Result)');
