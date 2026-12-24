@@ -112,26 +112,57 @@ public class InterviewServiceImpl implements InterviewService {
         return result;
     }
 
-    /*
-     * 流式开始面试 — 先非流式生成题目并入库，再将文本逐字流式推给前端
-     * */
+
     // ⚠️ 不使用 @Transactional：DB 写入在异步 onComplete 回调中执行，不在本方法的事务范围内
     @Override
     public SseEmitter startInterviewStream(Long userId, InterviewStartRequest request) {
-      //1.复用非流式：查简历/JD、建面试、生成题目、存题、建会话
-        Map<String,Object>result=startInterview(userId,request);
+        // 1. 查简历/JD
+        Resume resume = resumeMapper.selectById(request.getResumeId());
+        if (resume == null) throw new BusinessException("简历不存在");
+        JobPosition job = jobPositionMapper.selectById(request.getJobId());
+        if (job == null) throw new BusinessException("岗位不存在");
 
-        //  2.准备 done 事件数据（一定要把 interviewId 和 questionId 传回去！）
+        // 2. 建面试记录
+        Interview interview = new Interview();
+        interview.setUserId(userId);
+        interview.setJobId(request.getJobId());
+        interview.setResumeId(request.getResumeId());
+        interview.setStatus(InterviewStatus.IN_PROGRESS.name());
+        interview.setStartTime(LocalDateTime.now());
+        interviewMapper.insert(interview);
+
+        // 3. 建会话（只需要 interviewId/jobId/resumeId，不需要题目）
+        Map<String, Object> sessionData = new HashMap<>();
+        sessionData.put(InterviewSessionKeys.CURRENT_QUESTION_NUM, 1);
+        sessionData.put(InterviewSessionKeys.TOTAL_QUESTIONS, TOTAL_QUESTIONS);
+        sessionData.put(InterviewSessionKeys.JOB_ID, request.getJobId());
+        sessionData.put(InterviewSessionKeys.RESUME_ID, request.getResumeId());
+        sessionData.put(InterviewSessionKeys.SCORE_ACCUMULATED, 0);
+        sessionData.put(InterviewSessionKeys.STATUS, InterviewStatus.IN_PROGRESS.name());
+        sessionData.put(InterviewSessionKeys.FOLLOW_UP_COUNT, 0);
+        sessionManager.createSession(interview.getId(), sessionData);
+
+        //  4.准备 done 事件数据（一定要把 interviewId 和 questionId 传回去！）
         //保证流式推送
         Map<String, Object> doneMeta = new HashMap<>();
-        doneMeta.put("interviewId", result.get("interviewId"));
-        doneMeta.put("questionId", result.get("questionId"));
+        doneMeta.put("interviewId", interview.getId());
         doneMeta.put("questionNum", 1);
         doneMeta.put("totalQuestions", TOTAL_QUESTIONS);
-        log.info("流式开始面试（复用非流式题目）：interviewId={}, questionId={}", result.get("interviewId"), result.get("questionId"));
 
-        // 3.把已入库的题目文本逐字流式推给前端
-        return aiEngine.streamText((String) result.get("question"), doneMeta);
+      //5.真流式
+        return aiEngine.streamFlux(aiEngine.generateQuestionStream(interview.getId(), job, resume, 1),
+                doneMeta,
+                fullQuestion -> {
+                    // 流结束后才存库（这里才拿得到完整题目）
+                    InterviewQuestion q = new InterviewQuestion();
+                    q.setInterviewId(interview.getId());
+                    q.setQuestionText(fullQuestion);
+                    q.setQuestionNum(1);
+                    q.setQuestionType("TECHNICAL");
+                    questionMapper.insert(q);
+                    // 注意：doneMeta 里的 questionId 要在这里 insert 之后再塞进去
+                    doneMeta.put("questionId", q.getId());
+                });
     }
 
     /*
@@ -409,24 +440,33 @@ public class InterviewServiceImpl implements InterviewService {
         // ===== 5. 根据决策构建 SSE 流 =====
         switch (action) {
             case FOLLOW_UP -> {
-                // 先非流式生成追问文本，保存到 DB，再流式推给前端
-                String followUpText = aiEngine.generateFollowUp(
-                        currentQuestion.getQuestionText(), currentQuestion.getAnswerText());
 
-                // 存追问为独立题目到数据库
-                InterviewQuestion followUpQuestion = new InterviewQuestion();
-                followUpQuestion.setInterviewId(request.getInterviewId());
-                followUpQuestion.setQuestionText(followUpText);
-                followUpQuestion.setQuestionNum(currentQuestion.getQuestionNum());
-                followUpQuestion.setQuestionType("FOLLOW_UP");
-                questionMapper.insert(followUpQuestion);
+                //1.先获取题号，存入doneMeta
+                int questionNum=currentQuestion.getQuestionNum();
 
                 sessionManager.incrementFollowUp(request.getInterviewId());
 
+                //2.创建追问元数据
                 Map<String, Object> followUpMeta = new HashMap<>();
-                followUpMeta.put("questionId", followUpQuestion.getId());
-                followUpMeta.put("questionNum", currentQuestion.getQuestionNum());
-                return aiEngine.streamText(followUpText, followUpMeta);
+                followUpMeta.put("questionNum", questionNum);
+
+                //3.生成追问题目
+                return aiEngine.streamFlux(
+                        aiEngine.generateFollowUpStream(currentQuestion.getQuestionText(),
+                                currentQuestion.getAnswerText()
+                        ),
+                        followUpMeta,
+                       fullText -> {
+                            // 流结束后才存库（这里才拿得到完整题目）
+                            InterviewQuestion q = new InterviewQuestion();
+                            q.setInterviewId(request.getInterviewId());
+                            q.setQuestionText(fullText);
+                            q.setQuestionNum(questionNum);
+                            q.setQuestionType("FOLLOW_UP");
+                            questionMapper.insert(q);
+                            // 注意：doneMeta 里的 questionId 要在这里 insert 之后再塞进去
+                            followUpMeta.put("questionId", q.getId());
+                        });
             }
             case NEXT_QUESTION -> {
 
@@ -441,22 +481,25 @@ public class InterviewServiceImpl implements InterviewService {
                 Resume resume = resumeMapper.selectById(resumeId);
                 int nextNum = currentNumFromDB + 1;
 
-                String nextQuestionText = aiEngine.generateQuestion(request.getInterviewId(), job, resume, nextNum);
-
-                InterviewQuestion newQuestion = new InterviewQuestion();
-                newQuestion.setInterviewId(request.getInterviewId());
-                newQuestion.setQuestionText(nextQuestionText);
-                newQuestion.setQuestionNum(nextNum);
-                newQuestion.setQuestionType("TECHNICAL");
-                questionMapper.insert(newQuestion);
-
                 sessionManager.updateCurrentQuestionNum(request.getInterviewId(), nextNum);
 
                 Map<String, Object> nextMeta = new HashMap<>();
-                nextMeta.put("questionId", newQuestion.getId());
                 nextMeta.put("questionNum", nextNum);
                 nextMeta.put("totalQuestions", TOTAL_QUESTIONS);
-                return aiEngine.streamText(nextQuestionText, nextMeta);
+
+                return aiEngine.streamFlux(aiEngine.generateQuestionStream(request.getInterviewId(), job, resume, nextNum),
+                        nextMeta,
+                        (String nextQuestionFullText) -> {
+                            // 流结束后才存库（这里才拿得到完整题目）
+                            InterviewQuestion q = new InterviewQuestion();
+                            q.setInterviewId(request.getInterviewId());
+                            q.setQuestionText(nextQuestionFullText);
+                            q.setQuestionNum(nextNum);
+                            q.setQuestionType("TECHNICAL");
+                            questionMapper.insert(q);
+                            // 注意：doneMeta 里的 questionId 要在这里 insert 之后再塞进去
+                            nextMeta.put("questionId", q.getId());
+                        });
             }
             case INTERVIEW_END -> {
                 // 面试结束

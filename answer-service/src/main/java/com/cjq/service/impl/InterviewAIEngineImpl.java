@@ -12,35 +12,29 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.Flux;
 
 import java.io.IOException;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Component
-public class InterviewAIEngineImpl implements InterviewAIEngine {
+public  class InterviewAIEngineImpl implements InterviewAIEngine {
 
     private final ChatClient chatClient;
     private final RAGService ragService;
     private final ObjectMapper objectMapper;
-    private final Executor sseExecutor;
     //构造函数，手写依赖注入
     public InterviewAIEngineImpl(ChatClient chatClient,
                                  RAGService ragService,
-                                 ObjectMapper objectMapper,
-                                 @Qualifier("sseExecutor") Executor sseExecutor) {
+                                 ObjectMapper objectMapper) {
         this.chatClient = chatClient;
         this.ragService = ragService;
         this.objectMapper = objectMapper;
-        this.sseExecutor = sseExecutor;
     }
 
     // ==================== 非流式：生成题目 ====================
@@ -86,68 +80,64 @@ public class InterviewAIEngineImpl implements InterviewAIEngine {
 
     }
 
-    // ==================== 流式：逐字推送已生成文本 ====================
+    // ==================== 流式：逐字推送文本 ====================
 
+@Override
+    public Flux<String> generateQuestionStream(Long interviewId, JobPosition job, Resume resume, int questionNum) {
+        //1.RAG检索
+        //1.1 简历片段检索
+        List<SearchHit> resumeHits = ragService.searchResumeChunks("项目经验 技术栈 工作职责", 3, resume.getId());
+        String resumeContext = resumeHits.stream()
+                .map(SearchHit::getContent)
+                .collect(Collectors.joining("\n---\n"));
+        //1.2 岗位片段检索
+        List<SearchHit> jdHits = ragService.searchJobDescriptionChunks(
+                "技能要求 任职资格",
+                3,
+                job.getId()                 // 岗位 ID（用于过滤）
+        );
+        String jdContext = jdHits.stream()
+                .map(SearchHit::getContent)
+                .collect(Collectors.joining("\n---\n"));
+        //2.构建Prompt
+        String prompt = buildQuestionPrompt(questionNum, resumeContext, jdContext);
+        //chatClient流式接口，返回的Flux<String>是真正的异步响应式数据流
+        //此时还没有真正调用大模型，只是构建了调用的参数（等subscribe时才真正出发网络流）
+        return chatClient.prompt().user(prompt).stream().content();
+    }
     @Override
-    public SseEmitter streamText(String text, Map<String, Object> doneMeta) {
+    public SseEmitter streamFlux(Flux<String> flux, Map<String, Object> doneMeta, Consumer<String> onCompleteCallback) {
+        SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);
+        StringBuilder sb = new StringBuilder();
 
-        log.info("🔥 streamText 被调用，文本长度：{}", text.length());
-        SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);//设置5分钟超时
-
-        //SecurityContextHolder底层是ThreadLocal。ThreadLocal线程局部变量
-        //解决方案：
-        // 第一种：1.在异步执行前，捕获当前 SecurityContext
-        SecurityContext securityContext = SecurityContextHolder.getContext();
-        log.info("🔥 主线程 SecurityContext: {}", securityContext.getAuthentication());
-
-        //异步执行进行 流式输出问题（去线程池当中借了一个线程）
-        //线程切换，ThreadLocal 丢失
-        CompletableFuture.runAsync(() -> {
-
-            log.info("🔥 异步线程开始执行！");
-            // 2.将 SecurityContext 绑定到当前异步线程 获取userId
-            SecurityContextHolder.setContext(securityContext);//这里是解决的线程B的问题
-            try {
-                // 逐字推送（模拟打字效果，每字间隔 ~20ms）
-                for (int i = 0; i < text.length(); i++) {
-                    String ch = String.valueOf(text.charAt(i));
-                    emitter.send(SseEmitter.event()
-                            .name("token")
-                            .data(ch));
-                    // 每 10 个字打印一次，避免刷屏
-                    if (i % 10 == 0) {
-                        log.info("🔥 已发送第 {} 个字", i);
+        flux.subscribe(
+                token -> {
+                    sb.append(token);
+                    try {
+                        emitter.send(SseEmitter.event().name("token").data(token));
+                    } catch (IOException e) {
+                        throw new RuntimeException(e);
                     }
-                    Thread.sleep(20);
+                },
+                error -> {
+                    log.error("流式推送发生错误", error);
+                    emitter.completeWithError(error);
+                },
+                () -> {
+                    String fullText = sb.toString();
+                    onCompleteCallback.accept(fullText);
+                    try {
+                        emitter.send(SseEmitter.event().name("done").data(doneMeta));
+                    } catch (IOException e) {
+                        emitter.completeWithError(e);
+                        return;
+                    }
+                    emitter.complete();
                 }
-                log.info("🔥 所有字已发送完毕，共 {} 个字", text.length());
-                // 推送完成事件
-                emitter.send(SseEmitter.event()
-                        .name("done")
-                        .data(doneMeta != null ? doneMeta : Map.of()));
-
-                emitter.complete();//进行到这里异步线程完成工作，通过 AsyncContext 告诉 Tomcat发起ASYNC来写回响应
-                //Tomcat安排新的线程 （exec-7） 去执行“将响应写回客户端”这个动作。
-                //但是！！Servlet 规范规定：每一次进入 DispatcherServlet（Spring MVC 的核心入口），都必须经过完整的过滤器链。）
-                //所以新的线程（exec-7）再经过一次过滤器链
-                //exec-7 刚被分配，它的 ThreadLocal（SecurityContextHolder）里完全是空的。
-                //exec-7 重新进入过滤器链，走到 AuthorizationFilter 时，法官往 SecurityContextHolder 里一看，发现是空的，于是他会判定为“匿名用户”，直接抛 AccessDeniedException。
-                log.info("🔥 SseEmitter 已完成");
-            } catch (IOException e) {
-                log.warn("流式推送失败，可能客户端已断开", e);
-                emitter.completeWithError(e);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                emitter.completeWithError(e);
-            }finally {
-                // ⚠️ 绝对核心：清除当前异步线程的 ThreadLocal 绑定！
-                SecurityContextHolder.clearContext();
-                log.info("🧹 已安全清除异步线程的 SecurityContext");
-            }
-        }, sseExecutor);
-        log.info("🔥 streamText 返回 SseEmitter");
+        );
         return emitter;
     }
+
 
     // ==================== 非流式：评分 ====================
 
@@ -210,6 +200,14 @@ public class InterviewAIEngineImpl implements InterviewAIEngine {
         return followUp;
     }
 
+    // ==================== 流式：生成追问 ====================
+
+    @Override
+    public Flux<String> generateFollowUpStream(String question, String answer) {
+        String prompt = buildFollowUpPrompt(question, answer);
+        // 关键：stream().content() 返回 Flux，call().content() 返回 String
+        return chatClient.prompt().user(prompt).stream().content();
+    }
     // ==================== 以下私有 Prompt 构建方法 ====================
 
     /**
