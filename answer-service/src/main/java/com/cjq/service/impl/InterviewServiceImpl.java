@@ -176,10 +176,9 @@ public class InterviewServiceImpl implements InterviewService {
         //拼接Key，按面试ID进行分
         String lockKey = RedisKeyConstants.buildKey(RedisKeyConstants.DISTRIBUTED_LOCK_PREFIX,
                 String.valueOf(request.getInterviewId()));
-        //生成唯一随机字符串，确认锁
-        String lockValue = UUID.randomUUID().toString();
+
         //尝试获取锁
-        if (!distributedLockService.tryLock(lockKey, lockValue, 60)) {
+        if (!distributedLockService.tryLock(lockKey)) {
             throw new BusinessException("操作太频繁，请稍后重试");
         }
 
@@ -363,7 +362,7 @@ public class InterviewServiceImpl implements InterviewService {
         }
     }finally {
             //释放锁
-            distributedLockService.unlock(lockKey,lockValue);
+            distributedLockService.unlock(lockKey);
         }
     }
 
@@ -375,8 +374,8 @@ public class InterviewServiceImpl implements InterviewService {
         // ===== 0. 分布式锁（按面试ID串行化，保护状态机的读改写） =====
         String lockKey = RedisKeyConstants.buildKey(RedisKeyConstants.DISTRIBUTED_LOCK_PREFIX,
                 String.valueOf(request.getInterviewId()));
-        String lockValue = UUID.randomUUID().toString();
-        if (!distributedLockService.tryLock(lockKey, lockValue, 60)) {
+
+        if (!distributedLockService.tryLock(lockKey)) {
             throw new BusinessException("操作太频繁，请稍后重试");
         }
 
@@ -538,7 +537,7 @@ public class InterviewServiceImpl implements InterviewService {
         }
         } finally {
             //释放锁
-            distributedLockService.unlock(lockKey, lockValue);
+            distributedLockService.unlock(lockKey);
         }
     }
 

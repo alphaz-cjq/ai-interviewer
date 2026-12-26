@@ -145,7 +145,7 @@ public class JobPositionServiceImpl implements JobPositionService {
         try {
         //尝试获取锁
         //2.1其中一个线程抢到锁之后去-->查数据库-->缓存写入（重建缓存）
-        locked = distributedLockService.tryLock(lockKey, lockValue, 10);
+        locked = distributedLockService.tryLock(lockKey);
         //2.2其他没有抢到的线程选择小睡后重试读缓存
         if (!locked) {
             //获取锁失败->小睡 重读缓存
@@ -186,7 +186,7 @@ public class JobPositionServiceImpl implements JobPositionService {
             return jobPositionMapper.selectList(null);
         }finally {
             if (locked) {
-                distributedLockService.unlock(lockKey, lockValue);// 释放锁
+                distributedLockService.unlock(lockKey);// 释放锁
             }
         }
     }

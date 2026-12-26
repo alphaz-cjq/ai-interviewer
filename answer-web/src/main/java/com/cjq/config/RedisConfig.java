@@ -37,18 +37,4 @@ public class RedisConfig {
         template.afterPropertiesSet();
         return template;
     }
-
-    //Lua脚本释放锁
-    //DistributedLockServiceImp的unlock方法使用
-    @Bean
-    public DefaultRedisScript<Long>unlockScript(){
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setResultType(Long.class);
-        script.setScriptText( "if redis.call('get', KEYS[1]) == ARGV[1] then " +
-                "return redis.call('del', KEYS[1]) " +
-                "else " +
-                "return 0 " +
-                "end");
-        return script;
-    }
 }
